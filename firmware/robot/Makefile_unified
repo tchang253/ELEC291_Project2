@@ -1,0 +1,55 @@
+SHELL=cmd
+CC=arm-none-eabi-gcc
+AS=arm-none-eabi-as
+LD=arm-none-eabi-ld
+CCFLAGS=-mcpu=cortex-m0 -mthumb -g 
+
+# Search for the path of the right libraries.  Works only on Windows.
+GCCPATH=$(subst \bin\arm-none-eabi-gcc.exe,\,$(shell where $(CC)))
+LIBPATH1=$(subst \libgcc.a,,$(shell dir /s /b "$(GCCPATH)*libgcc.a" | find "v6-m"))
+LIBPATH2=$(subst \libc_nano.a,,$(shell dir /s /b "$(GCCPATH)*libc_nano.a" | find "v6-m"))
+LIBSPEC=-L"$(LIBPATH1)" -L"$(LIBPATH2)"
+
+# Auto-detect COM port using PowerShell
+COMPORT=$(shell powershell -NoProfile -Command "$$p=[System.IO.Ports.SerialPort]::GetPortNames() | Select-Object -First 1; if($$p){Write-Output $$p} else{Write-Output COM5}")
+
+OBJS=main_unified.o motor.o error.o PIDCALC.o startup.o serial.o newlib_stubs.o nema17_test_newpin.o lidar_test_hc05_newpin.o
+
+main_unified.elf: $(OBJS)
+	$(LD) $(OBJS) $(LIBSPEC) -Os -nostdlib -lnosys -lgcc -T Common/LDscripts/stm32l051xx.ld --cref -Map main_unified.map -o main_unified.elf
+	arm-none-eabi-objcopy -O ihex main_unified.elf main_unified.hex
+	@echo Success!
+
+main_unified.o: main_unified.c motor.h error.h PIDCALC.h nema_and_lidar/lidar_test_hc05_newpin.h nema_and_lidar/nema17_test_newpin.h
+	$(CC) -c $(CCFLAGS) main_unified.c -o main_unified.o
+
+nema17_test_newpin.o: nema_and_lidar/nema17_test_newpin.c nema_and_lidar/nema17_test_newpin.h
+	$(CC) -c $(CCFLAGS) nema_and_lidar/nema17_test_newpin.c -o nema17_test_newpin.o
+
+lidar_test_hc05_newpin.o: nema_and_lidar/lidar_test_hc05_newpin.c nema_and_lidar/lidar_test_hc05_newpin.h nema_and_lidar/nema17_test_newpin.h
+	$(CC) -c $(CCFLAGS) nema_and_lidar/lidar_test_hc05_newpin.c -o lidar_test_hc05_newpin.o
+
+motor.o: motor.c motor.h
+	$(CC) -c $(CCFLAGS) motor.c -o motor.o
+
+error.o: error.c error.h
+	$(CC) -c $(CCFLAGS) error.c -o error.o
+
+PIDCALC.o: PIDCALC.c PIDCALC.h
+	$(CC) -c $(CCFLAGS) PIDCALC.c -o PIDCALC.o
+
+startup.o: Common/Source/startup.c
+	$(CC) -c $(CCFLAGS) -DUSE_USART1 Common/Source/startup.c -o startup.o
+
+serial.o: Common/Source/serial.c
+	$(CC) -c $(CCFLAGS) -DUSE_USART1 Common/Source/serial.c -o serial.o
+
+newlib_stubs.o: Common/Source/newlib_stubs.c
+	$(CC) -c $(CCFLAGS) Common/Source/newlib_stubs.c -o newlib_stubs.o
+
+clean: 
+	@del $(OBJS) 2>NUL
+	@del main_unified.elf main_unified.hex main_unified.map 2>NUL
+
+flash: main_unified.elf
+	stm32flash -w main_unified.hex -v -g 0x0 $(COMPORT)
